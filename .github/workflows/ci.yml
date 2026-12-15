@@ -1,0 +1,16 @@
+name: Firmware and control tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++11 -Wall -Wextra -Werror -Iinclude tests/test_control.cpp -o /tmp/farm-tests && /tmp/farm-tests
+      - run: python3 -m json.tool diagram.json > /dev/null
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install platformio==6.1.18
+      - run: pio run

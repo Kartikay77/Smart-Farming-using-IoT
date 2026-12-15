@@ -1,122 +1,92 @@
-# 🌱 Smart Farming using IoT
+# Smart Farming using IoT
 
-In IoT-based smart farming, a system is built for monitoring the crop field with the help of sensors (light, humidity, temperature, soil moisture, etc.) and automating the irrigation system. The farmers can monitor the field conditions from anywhere.
+Two independent embedded C++ implementations for environmental monitoring and automated irrigation. The original academic report and project image are preserved.
 
----
+## Architecture
 
-## 🚀 Project Overview
-- **Board:** ESP32 DevKit V1 (can also work with NodeMCU ESP8266)
-- **Sensors Used:**
-  - DHT11 (temperature & humidity)
-  - Soil Moisture sensor
-  - Optional UV/light sensor
-- **Actuators:**
-  - Buzzer for alerts
-  - LED indicator
-- **Connectivity:**
-  - Wi-Fi (ESP32/NodeMCU)
-  - MQTT (cloud data logging & alerts)
-- **Power Saving:**
-  - Deep Sleep between sensor reads to extend lifetime
+```mermaid
+flowchart LR
+  A[DHT22 + simulated soil sensor] --> B[ESP32]
+  B --> C[Serial JSON]
+  B --> D[LED and buzzer]
+  E[Soil sensor + digital LDR] --> F[ESP8266]
+  F --> G[Pump driver and LED]
+  F <-->|MQTT over TLS| H[Adafruit IO]
+```
 
----
+| Feature | ESP32 | ESP8266 |
+|---|---|---|
+| Temperature and humidity | DHT22 (DHT11 configurable) | Not implemented |
+| Soil moisture | Calibrated 12-bit ADC | Calibrated 10-bit ADC |
+| Alerts | LED, piezo and serial JSON | Local control |
+| Irrigation and light | Not implemented | Automatic/manual/off |
+| Cloud | None | Adafruit IO MQTT/TLS |
+| Deep sleep | Optional | Not implemented |
 
-## 📂 Repository Structure
-Smart-Farming-using-IoT/
-│── 18BCE2199_IoT_PROJECT.pdf # Original project documentation
-│── IoT.png # Project diagram / image
-│── README.md # Project description (this file)
-│── diagram.json # Wokwi simulator circuit connections
-│── libraries.txt # Required Arduino libraries
-│── main.cpp # Main C++ source code (NodeMCU/ESP)
-│── sketch.ino # Arduino sketch for ESP32
-│── wokwi-project.txt # Notes for simulation setup
+## Build
 
+Install [PlatformIO](https://platformio.org/), then run:
 
----
+```sh
+pio run
+pio run -e esp32 -t upload
+pio device monitor -b 115200
+```
 
-## 🛠️ Setup Instructions
+For ESP8266, copy `firmware/esp8266/secrets.example.h` to `secrets.h` in the same directory, provide Wi-Fi credentials, Adafruit IO username/key and the current trusted CA certificate in PEM format (use a C++ raw string literal). The TLS connection requires successful clock synchronization and validates the certificate. No credentials are needed to compile; empty configuration disables cloud connections. Run `pio run -e esp8266 -t upload`.
 
-### 1️⃣ Install Arduino IDE
-Download and install [Arduino IDE](https://www.arduino.cc/en/software).
+## Wiring
 
-### 2️⃣ Install ESP Boards
-Go to **File → Preferences → Additional Board Manager URLs** and add:
-https://dl.espressif.com/dl/package_esp32_index.json
-https://arduino.esp8266.com/stable/package_esp8266com_index.json
+| ESP32 peripheral | GPIO |
+|---|---|
+| DHT22 data (pull-up for bare sensor) | 4 |
+| Soil analog signal | 34 |
+| LED | 2 |
+| Piezo positive | 27 |
 
+| ESP8266 peripheral | NodeMCU pin |
+|---|---|
+| Soil analog signal | A0 |
+| Digital LDR | D1 |
+| LED | D6 |
+| Pump driver input | D0 |
 
-Then, in **Tools → Board → Boards Manager**, search for `ESP32` or `ESP8266` and install.
+Use common ground and compatible signal voltages; verify ADC input limits for your exact board. Never connect a motor directly to a GPIO. Use an appropriately rated driver, flyback protection, external power and a normally-off hardware interlock. Confirm active-high polarity before connecting any pump. This prototype is not a certified unattended irrigation controller.
 
-### 3️⃣ Install Required Libraries
-In Arduino IDE:
-- Go to **Sketch → Include Library → Manage Libraries**
-- Install:
-  - **DHT sensor library**
-  - **Adafruit Unified Sensor**
-  - **PubSubClient (MQTT)**
+## Control and calibration
 
-Or copy from `libraries.txt`.
+ESP32 wet/dry ADC defaults are 800/3000. ESP8266 defaults are 0/1023; measure actual wet/dry readings before deployment. The conversion clamps to 0–100%. Shared thresholds are in `include/control.h`: temperature above 35 C, humidity below 30%, soil below 35%. Invalid DHT readings are flagged separately and serialized as null. ESP32 samples every 2.5 seconds; alert tone is nonblocking. Set build flag `-DFARM_DHT_TYPE=DHT11` for physical DHT11 hardware, or `-DFARM_SLEEP_SECONDS=10` for optional sleep (alerts are disabled before sleep).
 
-### 4️⃣ Upload Code
-- Open `sketch.ino` (ESP32) or `main.cpp` (NodeMCU).
-- Select the correct board and COM port.
-- Upload the code.
+ESP8266 starts with pump OFF, then evaluates local automatic demand: below 37% starts, above 38% stops, between thresholds retains state. Cloud commands on feeds `pump` and `led` accept AUTO, MANUAL (initially off), ON (manual on), OFF. Manual ON expires after 30 seconds or loss of MQTT; automatic control continues offline. Pump demand is limited to 60 seconds with 30 seconds cooldown. Reconnect attempts are spaced apart and skipped while pumping. Network calls are not hard real-time; hardware interlocks are essential. A disconnected analog sensor may still produce plausible values, so software range checks alone cannot establish sensor health.
 
----
+Create Adafruit IO feed keys `agriculturedata`, `pump`, `led`. Moisture is published to the first every 15 seconds while connected. Configure a gauge and text controls on an Adafruit IO dashboard; avoid retained ON commands. Historical credentials may remain in Git history: revoke/rotate any previously committed keys and passwords.
 
-## 🧪 Simulate Online (No Hardware Required)
-This project can be simulated in **[Wokwi](https://wokwi.com/)**.  
+## Simulation and telemetry
 
-1. Open [https://wokwi.com](https://wokwi.com).  
-2. Create a **New ESP32 Project**.  
-3. Copy contents of `sketch.ino` into editor.  
-4. Use `diagram.json` to add virtual DHT11, soil moisture (potentiometer), and buzzer.  
-5. Run simulation (green ▶ button).  
+Build ESP32 with `pio run -e esp32`, install the Wokwi VS Code extension, and start simulation using the root `diagram.json` and `wokwi.toml`. DHT22 replaces the original DHT11 in simulation because it is a documented Wokwi component; the potentiometer is a soil proxy. Adjust temperature, humidity and potentiometer; observe the serial monitor.
 
----
+Example serial JSON (illustrative, not a captured measurement):
 
-## 📊 Example Output
-Adafruit_MQTT.h
-
-To program NodeMCU with Arduino IDE go to File–>Perferences–>Settings.
-
-![a](https://github.com/Kartikay77/Resume/blob/main/Smart%20Farming%20using%20IoT/media/IoT1.png?raw=true)
-
-
-
- 
-
-Enter https:// arduino.esp8266.com/stable/package_esp8266com_index.json into the ‘Additional Board Manager URL’ field and click ‘Ok’.
-
-![b](https://github.com/Kartikay77/Resume/blob/main/Smart%20Farming%20using%20IoT/media/IoT2.png?raw=true)
-
- 
-
-Now go to Tools > Board > Boards Manager.
-
-![c](https://github.com/Kartikay77/Resume/blob/main/Smart%20Farming%20using%20IoT/media/IoT3.png?raw=true)
-
-
- 
-
-In Boards Manager window, Type esp in the search box, esp8266 will be listed there below. Now select the latest version of the board and click on install.
-
-![d](https://github.com/Kartikay77/Resume/blob/main/Smart%20Farming%20using%20IoT/media/IoT4.png?raw=true)
-
-![e](https://github.com/Kartikay77/Smart-Farming-using-IoT/blob/main/IoT.png)
-
-When running, the ESP32 will:
-- Print values to **Serial Monitor**
-- Send MQTT JSON payloads like:
 ```json
-{
-  "temp_c": 27.5,
-  "humidity": 62,
-  "soil_pct": 48,
-  "rssi": -52
-}
-Trigger buzzer + LED alerts if:
-Soil moisture is below threshold
-Temperature is too high
-Humidity is too low
+{"temp_c":28.00,"humidity":55.00,"soil_pct":48.0,"soil_raw":1944,"sensor_error":false,"alert":false}
+```
+
+Open [the standalone dashboard](docs/index.html) locally in a browser. To publish it, enable GitHub Pages from main /docs after merging. It is an interactive simulation, not a live cloud dashboard.
+
+## Tests
+
+```sh
+g++ -std=c++11 -Wall -Wextra -Werror -Iinclude tests/test_control.cpp -o /tmp/farm-tests
+/tmp/farm-tests
+pio run
+```
+
+CI builds both targets and runs host-side tests for calibration, alert validation, hysteresis and control modes. Wokwi execution, cloud authentication, pump behavior and physical measurements require separate validation.
+
+## Original project
+
+[Academic report](18BCE2199_IoT_PROJECT.pdf) | [Project image](IoT.png)
+
+![Original project image](IoT.png)
+
+The original report is retained without alteration. The modern firmware is a separate revision; no new measured accuracy, water savings or production deployment is claimed.
